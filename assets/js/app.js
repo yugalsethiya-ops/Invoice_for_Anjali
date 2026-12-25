@@ -1,11 +1,13 @@
 const APP_TITLE = "Anjali German Language Classes";
-const DATABASE_NAME = "anjali-invoice-browser";
-const STORE_NAME = "invoices";
-const FALLBACK_KEY = "anjali-invoices-v1";
-const AUTH_KEY = "anjali-invoice-account-v1";
-const SESSION_KEY = "anjali-invoice-session-v1";
-const DATABASE_VERSION = 1;
-const PASSWORD_ITERATIONS = 120000;
+const SUPABASE_URL = window.SUPABASE_CONFIG.url;
+const SUPABASE_KEY = window.SUPABASE_CONFIG.publishableKey;
+const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+    auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true
+    }
+});
 
 const ones = [
     "Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
@@ -104,82 +106,43 @@ function studentSummary(value) {
     return `${names[0]} +${names.length - 1} more`;
 }
 
-function randomSalt() {
-    const bytes = crypto.getRandomValues(new Uint8Array(16));
-    return [...bytes].map((value) => value.toString(16).padStart(2, "0")).join("");
-}
-
-async function deriveHash(value, salt) {
-    if (!crypto?.subtle) {
-        throw new Error("Secure browser storage is unavailable. Use a current browser over HTTPS.");
-    }
-    const key = await crypto.subtle.importKey(
-        "raw",
-        new TextEncoder().encode(value),
-        "PBKDF2",
-        false,
-        ["deriveBits"]
-    );
-    const bits = await crypto.subtle.deriveBits(
-        {
-            name: "PBKDF2",
-            salt: new TextEncoder().encode(salt),
-            iterations: PASSWORD_ITERATIONS,
-            hash: "SHA-256"
-        },
-        key,
-        256
-    );
-    return [...new Uint8Array(bits)].map((valueByte) => valueByte.toString(16).padStart(2, "0")).join("");
-}
-
-function readAccount() {
-    try {
-        return JSON.parse(localStorage.getItem(AUTH_KEY) || "null");
-    } catch {
-        return null;
-    }
-}
-
 function normalizedMobile(value) {
     const digits = normalizeMobile(value);
     if (digits.length !== 10) throw new Error("Mobile number must contain 10 digits.");
     return digits;
 }
 
-function isAuthenticated() {
-    const account = readAccount();
-    return Boolean(account && sessionStorage.getItem(SESSION_KEY) === account.login_id);
-}
-
 async function registerAccount(event) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
-    const loginId = String(data.get("login_id") || "").trim();
-    const mobile = normalizedMobile(String(data.get("mobile") || ""));
+    const email = String(data.get("email") || "").trim().toLowerCase();
+    const rawMobile = String(data.get("mobile") || "");
     const dateOfBirth = String(data.get("date_of_birth") || "");
     const password = String(data.get("password") || "");
 
     try {
-        if (loginId.length < 4) throw new Error("Login ID must be at least 4 characters.");
+        const mobile = normalizedMobile(rawMobile);
+        if (!email) throw new Error("Email address is required.");
         if (password.length < 8) throw new Error("Password must be at least 8 characters.");
         if (String(data.get("confirm_password") || "") !== password) throw new Error("Passwords do not match.");
         if (!dateOfBirth) throw new Error("Date of birth is required.");
 
-        const salt = randomSalt();
-        const account = {
-            version: 1,
-            login_id: loginId,
-            password_salt: salt,
-            password_hash: await deriveHash(password, salt),
-            recovery_salt: randomSalt(),
-            recovery_hash: ""
-        };
-        account.recovery_hash = await deriveHash(`${loginId}|${mobile}|${dateOfBirth}`, account.recovery_salt);
-        localStorage.setItem(AUTH_KEY, JSON.stringify(account));
-        sessionStorage.setItem(SESSION_KEY, loginId);
-        await openApplication();
+        const { data: authData, error } = await supabase.auth.signUp({
+            email,
+            password,
+            options: {
+                data: { mobile, date_of_birth: dateOfBirth },
+                emailRedirectTo: new URL("./", window.location.href).href
+            }
+        });
+        if (error) throw error;
+
+        if (authData.session) {
+            await openApplication();
+            return;
+        }
+        renderAuth("confirmation", "Registration submitted. Confirm your email, then wait for admin approval before logging in.");
     } catch (error) {
         showAuthError(error instanceof Error ? error.message : "Unable to create the account.");
     }
@@ -188,16 +151,14 @@ async function registerAccount(event) {
 async function login(event) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const account = readAccount();
 
     try {
-        if (!account) throw new Error("No account exists in this browser. Create an account first.");
-        const loginId = String(data.get("login_id") || "").trim();
-        const passwordHash = await deriveHash(String(data.get("password") || ""), account.password_salt);
-        if (loginId !== account.login_id || passwordHash !== account.password_hash) {
-            throw new Error("Login ID or password is incorrect.");
-        }
-        sessionStorage.setItem(SESSION_KEY, loginId);
+        const email = String(data.get("email") || "").trim().toLowerCase();
+        const { error } = await supabase.auth.signInWithPassword({
+            email,
+            password: String(data.get("password") || "")
+        });
+        if (error) throw error;
         await openApplication();
     } catch (error) {
         showAuthError(error instanceof Error ? error.message : "Unable to log in.");
@@ -207,28 +168,23 @@ async function login(event) {
 async function resetPassword(event) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const account = readAccount();
 
     try {
-        if (!account) throw new Error("No account exists in this browser.");
-        const loginId = String(data.get("login_id") || "").trim();
+        const email = String(data.get("email") || "").trim().toLowerCase();
         const mobile = normalizedMobile(String(data.get("mobile") || ""));
         const dateOfBirth = String(data.get("date_of_birth") || "");
-        const recoveryHash = await deriveHash(
-            `${loginId}|${mobile}|${dateOfBirth}`,
-            account.recovery_salt
-        );
-        if (recoveryHash !== account.recovery_hash || loginId !== account.login_id) {
-            throw new Error("Login ID, mobile number, or date of birth does not match.");
-        }
+        const { data: matches, error: verifyError } = await supabase.rpc("verify_recovery", {
+            recovery_email: email,
+            recovery_mobile: mobile,
+            recovery_date_of_birth: dateOfBirth
+        });
+        if (verifyError) throw verifyError;
+        if (!matches) throw new Error("Email, mobile number, or date of birth does not match.");
 
-        const password = String(data.get("new_password") || "");
-        if (password.length < 8) throw new Error("New password must be at least 8 characters.");
-        if (String(data.get("confirm_password") || "") !== password) throw new Error("Passwords do not match.");
-        account.password_salt = randomSalt();
-        account.password_hash = await deriveHash(password, account.password_salt);
-        localStorage.setItem(AUTH_KEY, JSON.stringify(account));
-        renderAuth("login", "Password reset. Log in with your new password.");
+        const redirectTo = new URL("./", window.location.href).href;
+        const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
+        if (error) throw error;
+        renderAuth("confirmation", "Recovery link sent. Check your email to choose a new password.");
     } catch (error) {
         showAuthError(error instanceof Error ? error.message : "Unable to reset the password.");
     }
@@ -241,89 +197,41 @@ function showAuthError(message) {
     element.classList.remove("is-hidden");
 }
 
-class InvoiceStorage {
-    constructor() {
-        this.database = null;
-        this.mode = "indexeddb";
-    }
-
-    async init() {
-        try {
-            await this.openIndexedDb();
-        } catch (error) {
-            console.warn("IndexedDB unavailable; using localStorage.", error);
-            this.mode = "localStorage";
-            if (!localStorage.getItem(FALLBACK_KEY)) {
-                localStorage.setItem(FALLBACK_KEY, "[]");
-            }
-        }
-    }
-
-    openIndexedDb() {
-        return new Promise((resolve, reject) => {
-            if (!("indexedDB" in window)) {
-                reject(new Error("IndexedDB is unavailable."));
-                return;
-            }
-
-            const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
-            request.onupgradeneeded = () => {
-                const database = request.result;
-                if (!database.objectStoreNames.contains(STORE_NAME)) {
-                    const store = database.createObjectStore(STORE_NAME, { keyPath: "id" });
-                    store.createIndex("invoice_number", "invoice_number", { unique: true });
-                }
-            };
-            request.onsuccess = () => {
-                this.database = request.result;
-                resolve();
-            };
-            request.onerror = () => reject(request.error);
-            request.onblocked = () => reject(new Error("Invoice database is blocked by another tab."));
-        });
-    }
-
-    all() {
-        if (this.mode === "localStorage") {
-            const invoices = JSON.parse(localStorage.getItem(FALLBACK_KEY) || "[]");
-            return Promise.resolve(invoices.sort((left, right) => right.id - left.id));
-        }
-
-        return new Promise((resolve, reject) => {
-            const request = this.database.transaction(STORE_NAME, "readonly")
-                .objectStore(STORE_NAME)
-                .getAll();
-            request.onsuccess = () => resolve(request.result.sort((left, right) => right.id - left.id));
-            request.onerror = () => reject(request.error);
-        });
-    }
-
-    add(invoice) {
-        if (this.mode === "localStorage") {
-            const invoices = JSON.parse(localStorage.getItem(FALLBACK_KEY) || "[]");
-            invoices.push(invoice);
-            localStorage.setItem(FALLBACK_KEY, JSON.stringify(invoices));
-            return Promise.resolve();
-        }
-
-        return new Promise((resolve, reject) => {
-            const transaction = this.database.transaction(STORE_NAME, "readwrite");
-            transaction.objectStore(STORE_NAME).add(invoice);
-            transaction.oncomplete = resolve;
-            transaction.onerror = () => reject(transaction.error);
-        });
-    }
-
-}
-
-const storage = new InvoiceStorage();
 const state = {
     invoices: [],
-    currentInvoice: null
+    currentInvoice: null,
+    user: null,
+    profile: null
 };
 
+async function loadInvoices() {
+    const { data, error } = await supabase
+        .from("invoices")
+        .select("id, invoice_number, data, created_at")
+        .eq("owner_id", state.user.id)
+        .order("created_at", { ascending: false });
+    if (error) throw error;
+    return (data || []).map((row) => ({
+        ...row.data,
+        id: row.data.id || row.id,
+        database_id: row.id
+    }));
+}
+
+async function saveInvoice(invoice) {
+    const { error } = await supabase.from("invoices").insert({
+        owner_id: state.user.id,
+        invoice_number: invoice.invoice_number,
+        data: invoice
+    });
+    if (error) throw error;
+}
+
 function nextInvoiceData() {
-    const nextId = state.invoices.reduce((highest, invoice) => Math.max(highest, invoice.id), 0) + 1;
+    const nextId = state.invoices.reduce((highest, invoice) => {
+        const sequence = Number.parseInt(String(invoice.invoice_number || "").replace(/\D/g, ""), 10);
+        return Number.isFinite(sequence) ? Math.max(highest, sequence) : highest;
+    }, 0) + 1;
     return {
         id: nextId,
         invoice_number: `A-${String(nextId).padStart(5, "0")}`
@@ -331,6 +239,9 @@ function nextInvoiceData() {
 }
 
 function appHeader() {
+    const adminAction = state.profile?.role === "admin"
+        ? '<a class="header-action admin-link" href="#admin">Users</a>'
+        : "";
     return `
         <header class="app-header">
             <a class="brand" href="#" aria-label="${escapeHtml(APP_TITLE)} home">
@@ -341,6 +252,7 @@ function appHeader() {
                 </span>
             </a>
             <div class="header-actions">
+                ${adminAction}
                 <a class="header-action" href="#invoice-form">New invoice</a>
                 <button type="button" class="header-action logout-button" data-logout>Log out</button>
             </div>
@@ -493,8 +405,7 @@ function renderHome() {
 
     bindHomeEvents();
     document.querySelector("[data-logout]")?.addEventListener("click", () => {
-        sessionStorage.removeItem(SESSION_KEY);
-        location.hash = "";
+        supabase.auth.signOut();
         renderAuth("login");
     });
 }
@@ -639,7 +550,7 @@ async function submitInvoice(event) {
             items
         };
 
-        await storage.add(invoice);
+        await saveInvoice(invoice);
         state.invoices = [invoice, ...state.invoices];
         window.location.hash = `invoice/${encodeURIComponent(invoice.invoice_number)}`;
     } catch (failure) {
@@ -761,9 +672,121 @@ function renderInvoice(invoice) {
     document.querySelector("[data-print]").addEventListener("click", () => window.print());
 }
 
+async function renderAdmin() {
+    document.body.className = "page-shell";
+    document.getElementById("app").innerHTML = `
+        ${appHeader()}
+        <main class="layout admin-layout">
+            <section class="page-intro admin-intro">
+                <div>
+                    <p class="eyebrow">Administrator</p>
+                    <h1>User access requests</h1>
+                    <p class="hero-text">Approve, reject, or remove application access. Deleted users remain unable to sign in.</p>
+                </div>
+                <a class="button secondary" href="#">Back to invoices</a>
+            </section>
+            <section class="history-card">
+                <div class="section-heading">
+                    <div><p class="eyebrow">Registration requests</p><h2>Accounts</h2></div>
+                    <span class="step-badge" data-request-summary>Loading...</span>
+                </div>
+                <div class="flash error is-hidden" role="alert" data-admin-error></div>
+                <div class="admin-users" data-admin-users><p class="muted">Loading users...</p></div>
+            </section>
+        </main>
+    `;
+
+    document.querySelector("[data-logout]")?.addEventListener("click", () => supabase.auth.signOut());
+    try {
+        const { data, error } = await supabase
+            .from("profiles")
+            .select("id, email, mobile, date_of_birth, role, status, requested_at, reviewed_at")
+            .order("requested_at", { ascending: false });
+        if (error) throw error;
+        renderAdminUsers(data || []);
+    } catch (error) {
+        const element = document.querySelector("[data-admin-error]");
+        element.textContent = error instanceof Error ? error.message : "Unable to load users.";
+        element.classList.remove("is-hidden");
+    }
+}
+
+function renderAdminUsers(profiles) {
+    const pendingCount = profiles.filter((profile) => profile.status === "pending").length;
+    document.querySelector("[data-request-summary]").textContent = `${pendingCount} pending`;
+    const container = document.querySelector("[data-admin-users]");
+    container.innerHTML = profiles.map((profile) => {
+        const canApprove = profile.status !== "approved" && profile.role !== "admin";
+        const canReject = !["rejected", "deleted"].includes(profile.status) && profile.role !== "admin";
+        const canDelete = profile.role !== "admin";
+        return `
+            <article class="admin-user-card">
+                <div>
+                    <span class="status-pill ${profile.status}">${escapeHtml(profile.status)}</span>
+                    <h3>${escapeHtml(profile.email)}</h3>
+                    <dl class="admin-user-details">
+                        <div><dt>Mobile</dt><dd>${escapeHtml(profile.mobile || "-")}</dd></div>
+                        <div><dt>Date of birth</dt><dd>${escapeHtml(profile.date_of_birth || "-")}</dd></div>
+                        <div><dt>Role</dt><dd>${escapeHtml(profile.role)}</dd></div>
+                        <div><dt>Requested</dt><dd>${escapeHtml(formatDateTime(profile.requested_at))}</dd></div>
+                    </dl>
+                </div>
+                <div class="admin-user-actions">
+                    ${canApprove ? `<button type="button" class="button" data-admin-action="approved" data-user-id="${profile.id}">Approve</button>` : ""}
+                    ${canReject ? `<button type="button" class="button secondary" data-admin-action="rejected" data-user-id="${profile.id}">Reject</button>` : ""}
+                    ${canDelete ? `<button type="button" class="remove-row-button" data-admin-action="delete" data-user-id="${profile.id}">Delete</button>` : ""}
+                </div>
+            </article>
+        `;
+    }).join("");
+
+    container.querySelectorAll("[data-admin-action]").forEach((button) => {
+        button.addEventListener("click", () => updateUserAccess(button.dataset.userId, button.dataset.adminAction));
+    });
+}
+
+async function updateUserAccess(userId, action) {
+    const errorElement = document.querySelector("[data-admin-error]");
+    errorElement.classList.add("is-hidden");
+    try {
+        if (action === "delete") {
+            if (!window.confirm("Delete this registration? The account will no longer be able to access the application.")) return;
+            const { error } = await supabase.from("profiles").delete().eq("id", userId).neq("role", "admin");
+            if (error) throw error;
+        } else {
+            const { error } = await supabase
+                .from("profiles")
+                .update({
+                    status: action,
+                    reviewed_at: new Date().toISOString(),
+                    reviewed_by: state.user.id
+                })
+                .eq("id", userId)
+                .neq("role", "admin");
+            if (error) throw error;
+        }
+        await renderAdmin();
+    } catch (error) {
+        errorElement.textContent = error instanceof Error ? error.message : "Unable to update this account.";
+        errorElement.classList.remove("is-hidden");
+    }
+}
+
+function formatDateTime(value) {
+    if (!value) return "-";
+    return new Intl.DateTimeFormat("en-IN", {
+        dateStyle: "medium",
+        timeStyle: "short"
+    }).format(new Date(value));
+}
+
 function route() {
-    if (!isAuthenticated()) {
-        renderAuth(readAccount() ? "login" : "register");
+    if (!state.user || !state.profile || state.profile.status !== "approved") {
+        renderAuth("login");
+        return;
+    }
+    if (location.hash === "#admin" && state.profile.role === "admin") {
+        renderAdmin();
         return;
     }
     if (location.hash.startsWith("#invoice/")) {
@@ -779,8 +802,39 @@ function route() {
 
 async function openApplication() {
     try {
-        await storage.init();
-        state.invoices = await storage.all();
+        const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+        if (sessionError) throw sessionError;
+        state.user = sessionData.session?.user || null;
+        if (!state.user) {
+            renderAuth("login");
+            return;
+        }
+
+        const { data: profile, error: profileError } = await supabase
+            .from("profiles")
+            .select("id, email, mobile, date_of_birth, role, status, requested_at, reviewed_at")
+            .eq("id", state.user.id)
+            .maybeSingle();
+        if (profileError) throw profileError;
+        state.profile = profile;
+
+        if (!profile) {
+            await supabase.auth.signOut();
+            state.user = null;
+            renderAuth("login", "This account was removed by the administrator.");
+            return;
+        }
+        if (profile.status !== "approved") {
+            await supabase.auth.signOut();
+            state.user = null;
+            const statusMessage = profile.status === "pending"
+                ? "Your registration is waiting for admin approval."
+                : `Your account is ${profile.status}. Contact the administrator.`;
+            renderAuth("login", statusMessage);
+            return;
+        }
+
+        state.invoices = await loadInvoices();
         route();
     } catch (error) {
         document.getElementById("app").innerHTML = `
@@ -795,22 +849,62 @@ async function openApplication() {
     }
 }
 
+async function updateRecoveredPassword(event) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const password = String(data.get("new_password") || "");
+    try {
+        if (password.length < 8) throw new Error("Password must be at least 8 characters.");
+        if (String(data.get("confirm_password") || "") !== password) throw new Error("Passwords do not match.");
+        const { error } = await supabase.auth.updateUser({ password });
+        if (error) throw error;
+        await supabase.auth.signOut();
+        renderAuth("login", "Password updated. Log in with your new password.");
+    } catch (error) {
+        showAuthError(error instanceof Error ? error.message : "Unable to update the password.");
+    }
+}
+
+function renderPasswordUpdate() {
+    document.body.className = "page-shell auth-page";
+    document.getElementById("app").innerHTML = `
+        <main class="auth-shell">
+            <section class="auth-card" aria-labelledby="auth-title">
+                <span class="brand-mark" aria-hidden="true">AG</span>
+                <p class="eyebrow">Password recovery</p>
+                <h1 id="auth-title">Choose a new password</h1>
+                <p class="muted">Your recovery email link is valid. Set the new password below.</p>
+                <div class="flash error is-hidden" role="alert" data-auth-error></div>
+                <form class="auth-form" data-auth-form>
+                    <label><span>New password</span><input type="password" name="new_password" minlength="8" autocomplete="new-password" required></label>
+                    <label><span>Confirm new password</span><input type="password" name="confirm_password" minlength="8" autocomplete="new-password" required></label>
+                    <button type="submit" class="submit-button">Update password</button>
+                </form>
+            </section>
+        </main>
+    `;
+    document.querySelector("[data-auth-form]").addEventListener("submit", updateRecoveredPassword);
+}
+
 function renderAuth(mode, notice = "") {
     document.body.className = "page-shell auth-page";
-    const accountExists = Boolean(readAccount());
     const title = mode === "register"
         ? "Create your account"
         : mode === "reset"
             ? "Reset your password"
+            : mode === "confirmation"
+                ? "Check your email"
             : "Welcome back";
     const description = mode === "register"
-        ? "Create one local account for this browser. Mobile number and date of birth will be used only for password recovery."
+        ? "Request account access. Mobile number and date of birth are used with email for password recovery."
         : mode === "reset"
-            ? "Enter the same Login ID, mobile number, and date of birth used when the account was created."
-            : "Log in to access invoices saved in this browser.";
+            ? "Enter your email, mobile number, and date of birth. A secure password-reset link will be sent to your email."
+            : mode === "confirmation"
+                ? "Follow the secure email link to continue."
+            : "Log in to access your securely saved online invoices.";
     const formFields = mode === "register"
         ? `
-            <label><span>Login ID</span><input type="text" name="login_id" minlength="4" autocomplete="username" required></label>
+            <label><span>Email / Login ID</span><input type="email" name="email" autocomplete="email" required></label>
             <label><span>Mobile number</span><input type="tel" name="mobile" inputmode="tel" maxlength="14" autocomplete="tel" placeholder="9876543210" required></label>
             <label><span>Date of birth</span><input type="date" name="date_of_birth" autocomplete="bday" required></label>
             <label><span>Password</span><input type="password" name="password" minlength="8" autocomplete="new-password" required></label>
@@ -818,47 +912,48 @@ function renderAuth(mode, notice = "") {
         `
         : mode === "reset"
             ? `
-                <label><span>Login ID</span><input type="text" name="login_id" autocomplete="username" required></label>
+                <label><span>Email / Login ID</span><input type="email" name="email" autocomplete="email" required></label>
                 <label><span>Mobile number</span><input type="tel" name="mobile" inputmode="tel" maxlength="14" autocomplete="tel" placeholder="9876543210" required></label>
                 <label><span>Date of birth</span><input type="date" name="date_of_birth" autocomplete="bday" required></label>
-                <label><span>New password</span><input type="password" name="new_password" minlength="8" autocomplete="new-password" required></label>
-                <label><span>Confirm new password</span><input type="password" name="confirm_password" minlength="8" autocomplete="new-password" required></label>
             `
+            : mode === "confirmation"
+                ? ""
             : `
-                <label><span>Login ID</span><input type="text" name="login_id" autocomplete="username" required></label>
+                <label><span>Email / Login ID</span><input type="email" name="email" autocomplete="email" required></label>
                 <label><span>Password</span><input type="password" name="password" autocomplete="current-password" required></label>
             `;
-    const submitText = mode === "register" ? "Create account" : mode === "reset" ? "Reset password" : "Log in";
+    const submitText = mode === "register" ? "Request registration" : mode === "reset" ? "Send reset link" : "Log in";
     const links = mode === "register"
-        ? ""
+        ? '<button type="button" class="text-button" data-auth-mode="login">Already registered? Log in</button>'
+        : mode === "confirmation"
+            ? '<button type="button" class="text-button" data-auth-mode="login">Back to login</button>'
         : mode === "reset"
             ? '<button type="button" class="text-button" data-auth-mode="login">Back to login</button>'
-            : '<button type="button" class="text-button" data-auth-mode="reset">Forgot password?</button>';
+            : '<button type="button" class="text-button" data-auth-mode="reset">Forgot password?</button> <button type="button" class="text-button" data-auth-mode="register">Request access</button>';
 
     document.getElementById("app").innerHTML = `
         <main class="auth-shell">
             <section class="auth-card" aria-labelledby="auth-title">
                 <span class="brand-mark" aria-hidden="true">AG</span>
-                <p class="eyebrow">Secure local access</p>
+                <p class="eyebrow">Secure shared access</p>
                 <h1 id="auth-title">${title}</h1>
                 <p class="muted">${description}</p>
                 ${notice ? `<div class="flash success">${escapeHtml(notice)}</div>` : ""}
                 <div class="flash error is-hidden" role="alert" data-auth-error></div>
-                <form class="auth-form" data-auth-form>
+                ${mode === "confirmation" ? "" : `<form class="auth-form" data-auth-form>
                     ${formFields}
                     <button type="submit" class="submit-button">${submitText}</button>
-                </form>
+                </form>`}
                 <div class="auth-links">${links}</div>
-                <p class="auth-note">Login protects this browser only. Data is stored locally on this device and is not synchronized online.</p>
-                ${!accountExists && mode !== "register" ? '<button type="button" class="text-button" data-auth-mode="register">Create account</button>' : ""}
+                <p class="auth-note">Accounts are approved by the administrator. Invoices are securely stored online for the approved user.</p>
             </section>
         </main>
     `;
 
     const form = document.querySelector("[data-auth-form]");
-    if (mode === "register") form.addEventListener("submit", registerAccount);
-    else if (mode === "reset") form.addEventListener("submit", resetPassword);
-    else form.addEventListener("submit", login);
+    if (form && mode === "register") form.addEventListener("submit", registerAccount);
+    else if (form && mode === "reset") form.addEventListener("submit", resetPassword);
+    else if (form) form.addEventListener("submit", login);
 
     document.querySelectorAll("[data-auth-mode]").forEach((button) => {
         button.addEventListener("click", () => renderAuth(button.dataset.authMode));
@@ -866,8 +961,18 @@ function renderAuth(mode, notice = "") {
 }
 
 window.addEventListener("hashchange", route);
-if (isAuthenticated()) openApplication();
-else renderAuth(readAccount() ? "login" : "register");
+supabase.auth.onAuthStateChange((event) => {
+    if (event === "PASSWORD_RECOVERY") {
+        renderPasswordUpdate();
+    } else if (event === "SIGNED_IN") {
+        openApplication();
+    } else if (event === "SIGNED_OUT") {
+        state.user = null;
+        state.profile = null;
+        renderAuth("login");
+    }
+});
+openApplication();
 
 if ("serviceWorker" in navigator && location.protocol !== "file:") {
     window.addEventListener("load", () => {

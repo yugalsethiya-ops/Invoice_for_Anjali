@@ -561,6 +561,86 @@ tbody tr:last-child td {
     border: 0;
 }
 
+.admin-users {
+    display: grid;
+    gap: 12px;
+}
+
+.admin-user-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 20px;
+    padding: 18px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface-soft);
+}
+
+.admin-user-card h3 {
+    margin: 10px 0;
+    font-size: 1rem;
+    overflow-wrap: anywhere;
+}
+
+.admin-user-details {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 18px;
+    margin: 0;
+}
+
+.admin-user-details div {
+    min-width: 0;
+}
+
+.admin-user-details dt {
+    color: var(--muted);
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-transform: uppercase;
+}
+
+.admin-user-details dd {
+    margin: 2px 0 0;
+    font-size: 0.84rem;
+}
+
+.admin-user-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.admin-user-actions button {
+    width: auto;
+}
+
+.admin-layout .page-intro {
+    align-items: center;
+}
+
+.admin-intro .button {
+    width: auto;
+}
+
+.status-pill.approved {
+    background: #e8f6eb;
+    color: #226c35;
+}
+
+.status-pill.rejected,
+.status-pill.deleted {
+    background: var(--danger-soft);
+    color: var(--danger);
+}
+
+.status-pill.approved,
+.status-pill.pending,
+.status-pill.rejected,
+.status-pill.deleted {
+    text-transform: capitalize;
+}
+
 .auth-page {
     min-height: 100vh;
     display: grid;
@@ -1003,6 +1083,20 @@ tbody tr:last-child td {
     }
 
     .invoice-actions .button {
+        width: 100%;
+    }
+
+    .admin-user-card,
+    .admin-user-details {
+        grid-template-columns: 1fr;
+    }
+
+    .admin-user-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .admin-user-actions button {
         width: 100%;
     }
 

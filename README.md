@@ -35,7 +35,7 @@ Upload the root `index.html`, `manifest.webmanifest`, `sw.js`, and the `assets` 
 1. Open `index.html` directly in a current version of Chrome, Edge, or Firefox.
 2. Create invoices, reopen them from Invoice History, and use **Print / save PDF**.
 
-All new accounts and invoices are stored in that browser's local data. Existing private invoice data is archived locally and is intentionally excluded from the public deployment.
+Accounts and invoices are stored in Supabase. Existing private invoice data is archived locally and is intentionally excluded from the public deployment.
 
 ## Optional local web use
 
@@ -46,8 +46,10 @@ The HTML files can also be hosted by any static web server. No server-side invoi
 - Browser site data is local to the browser, profile, and file location. Clearing browser data removes standalone invoices.
 - PWA installation and offline service-worker behavior require HTTPS or localhost. A directly opened `file://` page works, but browsers do not allow it to install as a PWA.
 - Keep the folder structure intact because `index.html` uses files in `assets`.
-- The public PWA starts with an empty invoice history and requires a local browser account.
-- Accounts use Login ID + password. Forgotten-password recovery requires Login ID, 10-digit mobile number, and date of birth.
-- Passwords and recovery identifiers are stored as salted PBKDF2 hashes. Authentication is device/browser-local because GitHub Pages is static.
-- Invoices and accounts are not synchronized between devices and are not recoverable from GitHub.
+- The public PWA starts with an empty invoice history and requires a Supabase account.
+- Accounts use email + password and are approved by `anjalisethiya@gmail.com`.
+- New registrations remain pending until the administrator approves or rejects them.
+- The administrator can approve, reject, or delete user access from the Users screen.
+- Forgotten-password recovery verifies email, 10-digit mobile number, and date of birth, then sends a secure Supabase email reset link.
+- Approved accounts and invoices are synchronized through Supabase; GitHub Pages stores only the frontend code.
 - Older Flask files, private invoice data, the virtual environment, database, launchers, and installer files are preserved locally under `archive`, which is excluded from Git.
