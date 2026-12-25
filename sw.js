@@ -1,12 +1,12 @@
-const CACHE_NAME = "anjali-invoice-pwa-v4";
+const CACHE_NAME = "anjali-invoice-pwa-v5";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
-  "./assets/css/styles.css",
-  "./assets/vendor/supabase.min.js",
-  "./assets/js/supabase-config.js",
-  "./assets/js/app.js",
+  "./assets/css/styles.css?v=20261225-admin-1",
+  "./assets/vendor/supabase.min.js?v=2.57.4",
+  "./assets/js/supabase-config.js?v=20261225-admin-1",
+  "./assets/js/app.js?v=20261225-admin-1",
   "./assets/icons/invoice-icon.svg"
 ];
 
