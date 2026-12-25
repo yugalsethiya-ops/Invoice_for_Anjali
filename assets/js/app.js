@@ -240,7 +240,7 @@ function nextInvoiceData() {
 
 function appHeader() {
     const adminAction = state.profile?.role === "admin"
-        ? '<a class="header-action admin-link" href="#admin">Users</a>'
+        ? '<a class="header-action admin-link" href="#admin" data-admin-link>Users</a>'
         : "";
     return `
         <header class="app-header">
@@ -404,10 +404,22 @@ function renderHome() {
     `;
 
     bindHomeEvents();
+    refreshAdminRequestCount();
     document.querySelector("[data-logout]")?.addEventListener("click", () => {
         supabase.auth.signOut();
         renderAuth("login");
     });
+}
+
+async function refreshAdminRequestCount() {
+    const link = document.querySelector("[data-admin-link]");
+    if (!link || state.profile?.role !== "admin") return;
+    const { count, error } = await supabase
+        .from("profiles")
+        .select("id", { count: "exact", head: true })
+        .eq("status", "pending");
+    if (error) return;
+    link.textContent = count ? `Users (${count})` : "Users";
 }
 
 function setHidden(element, hidden) {
