@@ -23,6 +23,64 @@ create table if not exists public.invoices (
     unique (owner_id, invoice_number)
 );
 
+alter table public.invoices add column if not exists invoice_type text;
+alter table public.invoices add column if not exists company_name text;
+alter table public.invoices add column if not exists student_names text;
+alter table public.invoices add column if not exists invoice_date date;
+alter table public.invoices add column if not exists total_fees numeric(14,2);
+alter table public.invoices add column if not exists amount_paid numeric(14,2);
+alter table public.invoices add column if not exists balance_amount numeric(14,2);
+alter table public.invoices add column if not exists payment_status text;
+
+create or replace function public.normalize_invoice_record()
+returns trigger
+language plpgsql
+as $$
+declare
+    total numeric(14,2);
+    paid numeric(14,2);
+begin
+    total := greatest(coalesce(nullif(new.data ->> 'fees', '')::numeric, 0), 0);
+    paid := case
+        when new.data ? 'paid_amount'
+            then greatest(coalesce(nullif(new.data ->> 'paid_amount', '')::numeric, 0), 0)
+        when new.data ->> 'payment_status' = 'Paid'
+            then total
+        else 0
+    end;
+    new.invoice_type := nullif(new.data ->> 'invoice_type', '');
+    new.company_name := nullif(new.data ->> 'company_name', '');
+    new.student_names := nullif(new.data ->> 'student_name', '');
+    new.invoice_date := case
+        when coalesce(new.data ->> 'invoice_date_iso', '') ~ '^\d{4}-\d{2}-\d{2}$'
+            then (new.data ->> 'invoice_date_iso')::date
+        else to_date(new.data ->> 'invoice_date', 'DD Mon YYYY')
+    end;
+    new.total_fees := total;
+    new.amount_paid := least(paid, total);
+    new.balance_amount := greatest(total - least(paid, total), 0);
+    new.payment_status := case
+        when paid >= total and total > 0 then 'Paid'
+        when paid > 0 then 'Partial'
+        else 'Not Paid'
+    end;
+    return new;
+end;
+$$;
+
+drop trigger if exists normalize_invoice on public.invoices;
+create trigger normalize_invoice
+before insert or update of data on public.invoices
+for each row execute function public.normalize_invoice_record();
+
+create index if not exists invoices_owner_date_idx on public.invoices(owner_id, invoice_date desc);
+create index if not exists invoices_owner_status_idx on public.invoices(owner_id, payment_status);
+create index if not exists invoices_owner_company_idx on public.invoices(owner_id, company_name);
+
+update public.invoices
+set data = data
+where company_name is null or total_fees is null;
+
 create or replace function public.handle_new_user()
 returns trigger
 language plpgsql

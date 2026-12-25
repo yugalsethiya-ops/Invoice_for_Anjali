@@ -11,6 +11,11 @@ Standalone installable web application to create professional fee invoices for s
 - Supports company name capture for company invoices
 - Tracks class mode, payment method, class start date, student name(s), per-student fees, and fees status
 - Calculates the invoice total automatically in numbers and in words
+- Records full and partial fee payments with payment history and live balance
+- Highlights unpaid and partially paid invoices for follow-up
+- Student-wise and company-wise monthly/yearly analytics
+- Searchable Supabase storage for company names and student names
+- Printable collection reports and individual invoices
 
 ## Mobile-ready folder
 
