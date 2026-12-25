@@ -49,7 +49,7 @@ The HTML files can also be hosted by any static web server. No server-side invoi
 - The public PWA starts with an empty invoice history and requires a Supabase account.
 - Accounts use email + password and are approved by `anjalisethiya@gmail.com`.
 - New registrations remain pending until the administrator approves or rejects them.
-- The administrator can approve, reject, or delete user access from the Users screen.
+- The administrator can approve, reject, or permanently delete non-admin users from the Users screen. The admin account is protected from deletion.
 - Forgotten-password recovery verifies email, 10-digit mobile number, and date of birth, then sends a secure Supabase email reset link.
 - Approved accounts and invoices are synchronized through Supabase; GitHub Pages stores only the frontend code.
 - Older Flask files, private invoice data, the virtual environment, database, launchers, and installer files are preserved locally under `archive`, which is excluded from Git.
