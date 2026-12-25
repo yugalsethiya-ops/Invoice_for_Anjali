@@ -309,6 +309,8 @@ input,
 textarea,
 select {
     width: 100%;
+    min-width: 0;
+    max-width: 100%;
     min-height: 49px;
     padding: 12px 13px;
     border: 1px solid #cfdad4;
@@ -568,9 +570,11 @@ tbody tr:last-child td {
 
 .auth-shell {
     width: min(480px, 100%);
+    min-width: 0;
 }
 
 .auth-card {
+    min-width: 0;
     padding: 32px;
     border: 1px solid var(--line);
     border-radius: var(--radius-lg);
@@ -592,6 +596,11 @@ tbody tr:last-child td {
     display: grid;
     gap: 14px;
     margin-top: 22px;
+    min-width: 0;
+}
+
+.auth-form label {
+    min-width: 0;
 }
 
 .auth-links {
