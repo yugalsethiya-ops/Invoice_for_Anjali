@@ -1,0 +1,19 @@
+{
+  "name": "Anjali Invoice",
+  "short_name": "Anjali Invoice",
+  "description": "Create, save, and print Anjali German Language Classes invoices offline.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f4f7f5",
+  "theme_color": "#176b5b",
+  "icons": [
+    {
+      "src": "assets/icons/invoice-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
